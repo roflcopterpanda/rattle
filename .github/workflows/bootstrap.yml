@@ -16,7 +16,7 @@ on:
 
 concurrency:
   group: bootstrap
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -98,5 +98,5 @@ jobs:
           $(cat rattle.sha256)
           \`\`\`
           EOF
-          gh release create "$tag" --title "Rattle compiler ($upstream)" --notes-file notes.md \
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Rattle compiler ($upstream)" --notes-file notes.md \
             rattle rattle.sha256 rattle-x86_64-linux.tar.gz

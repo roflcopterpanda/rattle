@@ -33,8 +33,11 @@ jobs:
           # More swap, so a peak doesn't kill a job. stage 1 sizes its jobs by MemAvailable,
           # which doesn't count swap.
           sudo swapoff -a || true
-          sudo fallocate -l 24G /mnt/swapfile && sudo chmod 600 /mnt/swapfile
-          sudo mkswap /mnt/swapfile > /dev/null && sudo swapon /mnt/swapfile
+          { sudo fallocate -l 24G /mnt/swapfile && sudo chmod 600 /mnt/swapfile &&
+            sudo mkswap /mnt/swapfile > /dev/null && sudo swapon /mnt/swapfile; } ||
+            { sudo rm -f /mnt/swapfile; echo "::warning::no extra swap"; }
+          # /mnt belongs to root, and the later steps don't run as root.
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/state
           free -g; df -h / /mnt; nproc
           grep -q avx2 /proc/cpuinfo || { echo "::error::this runner has no AVX2"; exit 1; }
 
@@ -56,7 +59,7 @@ jobs:
         run: |
           mkdir -p rattle/build
           zstd -dc /mnt/state/build.tar.zst | tar -x -C rattle
-          rm -rf /mnt/state
+          rm -f /mnt/state/build.tar.zst
           ls rattle/build/done || true
 
       - name: Bootstrap until done or out of time
@@ -65,10 +68,12 @@ jobs:
         run: |
           set +e
           # 5 h 15 min, leaving time to save build/ before the job's limit.
-          timeout --signal=INT --kill-after=5m 315m ci/bootstrap-resumable.sh
+          # TERM, since bash's background jobs ignore INT and would write on while build/ is saved.
+          timeout --signal=TERM --kill-after=5m 315m ci/bootstrap-resumable.sh
           status=$?
           set -e
-          ls build/done || true
+          # An annotation, so progress can be read from the check run without the log.
+          echo "::notice::leg ${{ inputs.leg }} ended with status $status; stages done: $(cd build/done 2> /dev/null && stat -c '%n at %y' * | cut -d. -f1 | paste -sd';')"
           if [ $status = 0 ] && [ -x build/rattle ]; then
             echo "done=true" >> "$GITHUB_OUTPUT"
           elif [ $status = 124 ] || [ $status = 130 ] || [ $status = 137 ]; then
@@ -81,14 +86,17 @@ jobs:
 
       - name: Save build/ for the next leg
         if: ${{ steps.run.outputs.done == 'false' }}
-        run: tar -C rattle -cf - build | zstd -T0 -3 > /mnt/build.tar.zst && ls -lh /mnt/build.tar.zst
+        shell: bash # with pipefail
+        run: |
+          tar -C rattle -cf - build | zstd -T0 -3 > /mnt/state/build.tar.zst
+          echo "::notice::saved $(du -h /mnt/state/build.tar.zst | cut -f1) of state"
 
       - name: Upload it
         if: ${{ steps.run.outputs.done == 'false' }}
         uses: actions/upload-artifact@v4
         with:
           name: bootstrap-state
-          path: /mnt/build.tar.zst
+          path: /mnt/state/build.tar.zst
           overwrite: true
           retention-days: 3
           compression-level: 0
