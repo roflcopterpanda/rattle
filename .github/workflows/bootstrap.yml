@@ -1,0 +1,102 @@
+# Not part of upstream Rattle.
+#
+# Bootstraps the Rattle compiler on free GitHub-hosted runners and publishes build/rattle as a
+# release. A runner has 4 vCPUs and 16 GB, and a job stops after 6 hours, while the bootstrap
+# takes hours longer on that hardware. So the work is split into legs. Each leg restores the
+# previous leg's build/ folder, runs rattle/ci/bootstrap-resumable.sh until it finishes or a
+# timeout ends it, and saves build/ for the next leg.
+
+name: Bootstrap Rattle
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/focused-mccarthy-y1zzow]
+    paths: [.github/workflows/bootstrap.yml, rattle/ci/**]
+
+concurrency:
+  group: bootstrap
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  leg1:
+    uses: ./.github/workflows/bootstrap-leg.yml
+    with: { leg: 1 }
+  leg2:
+    needs: leg1
+    if: ${{ !cancelled() && needs.leg1.outputs.done == 'false' }}
+    uses: ./.github/workflows/bootstrap-leg.yml
+    with: { leg: 2 }
+  leg3:
+    needs: leg2
+    if: ${{ !cancelled() && needs.leg2.outputs.done == 'false' }}
+    uses: ./.github/workflows/bootstrap-leg.yml
+    with: { leg: 3 }
+  leg4:
+    needs: leg3
+    if: ${{ !cancelled() && needs.leg3.outputs.done == 'false' }}
+    uses: ./.github/workflows/bootstrap-leg.yml
+    with: { leg: 4 }
+  leg5:
+    needs: leg4
+    if: ${{ !cancelled() && needs.leg4.outputs.done == 'false' }}
+    uses: ./.github/workflows/bootstrap-leg.yml
+    with: { leg: 5 }
+  leg6:
+    needs: leg5
+    if: ${{ !cancelled() && needs.leg5.outputs.done == 'false' }}
+    uses: ./.github/workflows/bootstrap-leg.yml
+    with: { leg: 6 }
+  leg7:
+    needs: leg6
+    if: ${{ !cancelled() && needs.leg6.outputs.done == 'false' }}
+    uses: ./.github/workflows/bootstrap-leg.yml
+    with: { leg: 7 }
+  leg8:
+    needs: leg7
+    if: ${{ !cancelled() && needs.leg7.outputs.done == 'false' }}
+    uses: ./.github/workflows/bootstrap-leg.yml
+    with: { leg: 8 }
+
+  release:
+    needs: [leg1, leg2, leg3, leg4, leg5, leg6, leg7, leg8]
+    if: ${{ !cancelled() && contains(needs.*.outputs.done, 'true') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rattle-compiler
+          path: out
+      - name: Publish a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          upstream=$(git rev-parse --short=12 HEAD)
+          tag="rattle-${upstream}-run${{ github.run_number }}"
+          cd out
+          chmod +x rattle
+          sha256sum rattle > rattle.sha256
+          tar -C . -czf rattle-x86_64-linux.tar.gz rattle rattle.sha256
+          cat > notes.md <<EOF
+          Rattle compiler bootstrapped from source by GitHub Actions run ${{ github.run_id }}
+          at commit \`$(git -C .. rev-parse HEAD)\`.
+
+          Built with \`rattle/ci/bootstrap-resumable.sh\`, which runs the same steps as
+          upstream's \`bootstrap.sh\`: stages 4 and 5 matched byte for byte.
+
+          As upstream says, no theorem covers this executable, and Rattle is an unmaintained
+          research preview. Check the SHA-256 below before using it.
+
+          \`\`\`
+          $(cat rattle.sha256)
+          \`\`\`
+          EOF
+          gh release create "$tag" --title "Rattle compiler ($upstream)" --notes-file notes.md \
+            rattle rattle.sha256 rattle-x86_64-linux.tar.gz
