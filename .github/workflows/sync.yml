@@ -1,0 +1,59 @@
+# Not part of upstream Rattle.
+#
+# main is always a copy of upstream's. Our own commits are on another branch, on top of main.
+#
+# Once a week, this updates main, rebases our commits onto it, builds the compiler from that and publishes it.
+# Only then does our branch move. If the build fails, our branch stays, and the next run tries again with
+# upstream's newest commit. GitHub runs schedules only from the default branch, so that has to be our branch.
+
+name: Sync with upstream
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+concurrency:
+  group: sync
+
+permissions:
+  contents: read
+
+jobs:
+  rebase:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.rebase.outputs.commit }}
+      old: ${{ steps.rebase.outputs.old }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.ref_name }}", fetch-depth: 0 }
+      - id: rebase
+        run: rattle/ci/sync-upstream.sh >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: rebase
+    if: ${{ needs.rebase.outputs.commit != '' }}
+    permissions:
+      contents: write # for the release
+    uses: ./.github/workflows/bootstrap.yml
+    with:
+      ref: ${{ needs.rebase.outputs.commit }}
+
+  promote:
+    needs: [rebase, build]
+    # Legs that weren't needed are skipped, which would skip this too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.released == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ needs.rebase.outputs.commit }}", fetch-depth: 0 }
+      # The lease makes it fail if our branch has moved in the meantime.
+      - run: git push --force-with-lease="refs/heads/$BRANCH:$OLD" origin "HEAD:refs/heads/$BRANCH"
+        env:
+          BRANCH: ${{ github.ref_name }}
+          OLD: ${{ needs.rebase.outputs.old }}
