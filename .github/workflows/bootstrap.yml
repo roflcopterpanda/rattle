@@ -10,12 +10,22 @@ name: Bootstrap Rattle
 
 on:
   workflow_dispatch:
+  workflow_call: # by sync.yml
+    inputs:
+      ref:
+        description: The commit to build
+        type: string
+        required: true
+    outputs:
+      released:
+        description: "'true' once the release exists"
+        value: ${{ jobs.release.outputs.released }}
   push:
     branches: [claude/focused-mccarthy-y1zzow]
     paths: [.github/workflows/bootstrap.yml, rattle/ci/**]
 
 concurrency:
-  group: bootstrap
+  group: bootstrap-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -24,42 +34,42 @@ permissions:
 jobs:
   leg1:
     uses: ./.github/workflows/bootstrap-leg.yml
-    with: { leg: 1 }
+    with: { leg: 1, ref: "${{ inputs.ref || github.sha }}" }
   leg2:
     needs: leg1
     if: ${{ !cancelled() && needs.leg1.outputs.done == 'false' }}
     uses: ./.github/workflows/bootstrap-leg.yml
-    with: { leg: 2 }
+    with: { leg: 2, ref: "${{ inputs.ref || github.sha }}" }
   leg3:
     needs: leg2
     if: ${{ !cancelled() && needs.leg2.outputs.done == 'false' }}
     uses: ./.github/workflows/bootstrap-leg.yml
-    with: { leg: 3 }
+    with: { leg: 3, ref: "${{ inputs.ref || github.sha }}" }
   leg4:
     needs: leg3
     if: ${{ !cancelled() && needs.leg3.outputs.done == 'false' }}
     uses: ./.github/workflows/bootstrap-leg.yml
-    with: { leg: 4 }
+    with: { leg: 4, ref: "${{ inputs.ref || github.sha }}" }
   leg5:
     needs: leg4
     if: ${{ !cancelled() && needs.leg4.outputs.done == 'false' }}
     uses: ./.github/workflows/bootstrap-leg.yml
-    with: { leg: 5 }
+    with: { leg: 5, ref: "${{ inputs.ref || github.sha }}" }
   leg6:
     needs: leg5
     if: ${{ !cancelled() && needs.leg5.outputs.done == 'false' }}
     uses: ./.github/workflows/bootstrap-leg.yml
-    with: { leg: 6 }
+    with: { leg: 6, ref: "${{ inputs.ref || github.sha }}" }
   leg7:
     needs: leg6
     if: ${{ !cancelled() && needs.leg6.outputs.done == 'false' }}
     uses: ./.github/workflows/bootstrap-leg.yml
-    with: { leg: 7 }
+    with: { leg: 7, ref: "${{ inputs.ref || github.sha }}" }
   leg8:
     needs: leg7
     if: ${{ !cancelled() && needs.leg7.outputs.done == 'false' }}
     uses: ./.github/workflows/bootstrap-leg.yml
-    with: { leg: 8 }
+    with: { leg: 8, ref: "${{ inputs.ref || github.sha }}" }
 
   release:
     needs: [leg1, leg2, leg3, leg4, leg5, leg6, leg7, leg8]
@@ -67,13 +77,17 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      released: ${{ steps.publish.outputs.released }}
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref || github.sha }}" }
       - uses: actions/download-artifact@v4
         with:
           name: rattle-compiler
           path: out
       - name: Publish a release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -98,5 +112,6 @@ jobs:
           $(cat rattle.sha256)
           \`\`\`
           EOF
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Rattle compiler ($upstream)" --notes-file notes.md \
+          gh release create "$tag" --target "$(git -C .. rev-parse HEAD)" --title "Rattle compiler ($upstream)" --notes-file notes.md \
             rattle rattle.sha256 rattle-x86_64-linux.tar.gz
+          echo "released=true" >> "$GITHUB_OUTPUT"

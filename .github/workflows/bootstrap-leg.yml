@@ -8,6 +8,9 @@ on:
       leg:
         type: number
         required: true
+      ref:
+        type: string
+        required: true
     outputs:
       done:
         description: "'true' once build/rattle exists"
@@ -24,6 +27,7 @@ jobs:
       done: ${{ steps.run.outputs.done }}
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
 
       - name: Make room
         run: |

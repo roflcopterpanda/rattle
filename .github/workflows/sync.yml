@@ -1,0 +1,53 @@
+# Not part of upstream Rattle.
+#
+# Once a week, merges upstream's main, builds the compiler from the merge, publishes it, and only then moves
+# this fork's main to it. If the build fails, main stays, and the next run tries again.
+# GitHub runs schedules only from the default branch.
+
+name: Sync with upstream
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+concurrency:
+  group: sync
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.merge.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0 }
+      - id: merge
+        run: rattle/ci/sync-upstream.sh >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: merge
+    if: ${{ needs.merge.outputs.commit != '' }}
+    permissions:
+      contents: write # for the release
+    uses: ./.github/workflows/bootstrap.yml
+    with:
+      ref: ${{ needs.merge.outputs.commit }}
+
+  promote:
+    needs: [merge, build]
+    # Legs that weren't needed are skipped, which would skip this too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.released == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ needs.merge.outputs.commit }}", fetch-depth: 0 }
+      # Without force, so it fails if main has moved in the meantime.
+      - run: git push origin HEAD:refs/heads/main
