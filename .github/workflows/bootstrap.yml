@@ -81,7 +81,7 @@ jobs:
       released: ${{ steps.publish.outputs.released }}
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ inputs.ref || github.sha }}" }
+        with: { ref: "${{ inputs.ref || github.sha }}", fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with:
           name: rattle-compiler
@@ -92,15 +92,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          upstream=$(git rev-parse --short=12 HEAD)
-          tag="rattle-${upstream}-run${{ github.run_number }}"
+          # The tag goes on upstream's commit, which is on main. GitHub refuses one on a commit of ours if no branch has
+          # the same workflow files any more, as when our branch moved during the build.
+          built=$(git rev-parse HEAD)
+          source=$(git merge-base HEAD origin/main)
+          tag="rattle-${source:0:12}-run${{ github.run_number }}"
           cd out
           chmod +x rattle
           sha256sum rattle > rattle.sha256
           tar -C . -czf rattle-x86_64-linux.tar.gz rattle rattle.sha256
           cat > notes.md <<EOF
           Rattle compiler bootstrapped from source by GitHub Actions run ${{ github.run_id }}
-          at commit \`$(git -C .. rev-parse HEAD)\`.
+          at commit \`$built\`, which adds only build scripts to upstream's
+          [\`${source:0:12}\`](https://github.com/anthropics/rattle/commit/$source).
 
           Built with \`rattle/ci/bootstrap-resumable.sh\`, which runs the same steps as
           upstream's \`bootstrap.sh\`: stages 4 and 5 matched byte for byte.
@@ -112,6 +116,6 @@ jobs:
           $(cat rattle.sha256)
           \`\`\`
           EOF
-          gh release create "$tag" --target "$(git -C .. rev-parse HEAD)" --title "Rattle compiler ($upstream)" --notes-file notes.md \
+          gh release create "$tag" --target "$source" --title "Rattle compiler (${source:0:12})" --notes-file notes.md \
             rattle rattle.sha256 rattle-x86_64-linux.tar.gz
           echo "released=true" >> "$GITHUB_OUTPUT"
